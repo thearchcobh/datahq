@@ -2,10 +2,6 @@ name: Apply December Square menu corrections
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/apply-december-menu-corrections.yml'
 
 concurrency:
   group: square-december-menu-corrections
