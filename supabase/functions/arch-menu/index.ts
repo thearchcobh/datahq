@@ -36,7 +36,6 @@ const FOOD_ORDER: Record<string, string[]> = {
     "3M3ETEMXT7R5P7W5JLIGULAZ", // Buffalo Crisps
     "T6UKEURJYHUC5LNC6ND573YW", // Gilda Crisps
     "QUZG553ORQ6RX7OG4HRBJPKS", // Tonnato & Padron Peppers
-    "I7KG5J2L2RXQ6SC6EKCTCAU5", // Wild Mushrooms
   ],
   plates: [
     "AWCKK6HINJMMAOWG5PHZZEIJ", // Apple, Cheddar & Honey Mustard
@@ -88,7 +87,6 @@ const FOOD_DISPLAY_NAMES: Record<string, string> = {
   "3M3ETEMXT7R5P7W5JLIGULAZ": "Keogh’s Sea Salt Crisps — Buffalo",
   "T6UKEURJYHUC5LNC6ND573YW": "Keogh’s Sea Salt Crisps — “The Gilda”",
   "QUZG553ORQ6RX7OG4HRBJPKS": "Tonnato, Roasted Padrón Peppers",
-  "I7KG5J2L2RXQ6SC6EKCTCAU5": "Wild Mushrooms, Ricotta, Hazelnut, Tarragon",
   "AWCKK6HINJMMAOWG5PHZZEIJ": "Apple, Irish Cheddar, Honey Mustard",
   "DZB3V5Y2Q3T74SLUORQ57AKN": "Irish Burrata, Cranberry Butternut Squash",
   "2B6JGQRASMNX5EDSNLYMKJST": "Irish Burrata & Bresaola",
