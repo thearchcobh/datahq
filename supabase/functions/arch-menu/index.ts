@@ -25,8 +25,26 @@ const ORDER: Record<string, string[]> = {
   beer: ["Moretti","Peroni","Kinsale Pale Ale","Stag Kolsch Lager","Peroni 0.0%","Stonewell Medium Dry Irish Cider","Stonewell 0% Irish Cider"],
   digestif: ["Clos du Gravillas, Muscat","Van Zeller Ruby Port","Van Zeller White Port","Baileys Coffee Cocktail"],
   soft: ["Cherry Soda - Three Cents","Sparkling Lemonade - Three Cents","Pineapple Soda - Three Cents","Pink Grapefruit Soda - Three Cents","Orange Juice","Sparkling Water - 330ml","Sparkling Water - 750ml","Still water - 330ml","Still water - 750ml"],
-  snacks: ["Smoked Almonds","Sourdough, Glenilen Butter","Nocarella Olives","Keogh’s Crisps - Roe","Keogh’s Crisps - Gilda","Watermelon Feta","Marinated Courgette"],
-  plates: ["Peach, Whipped Ricotta, Mint, Prosciutto","Irish Tapenade & Dips Mezze","Irish Burrata Heirloom Tomato Caprese","Irish Burrata & Mortadella","Mixed Meat & Cheese Board"],
+};
+
+// Food menu order uses stable Square item IDs, not mutable item names.
+const FOOD_ORDER: Record<string, string[]> = {
+  snacks: [
+    "CNFIVRXMVVHLCVGT6S4R6YFN", // Smoked Almonds
+    "T7B345NS22GGI3GZNIZTTXND", // Sourdough, Glenilen Butter
+    "IIZC52SI4HWLRT3CSP4WZP37", // Nocellara Olives
+    "3M3ETEMXT7R5P7W5JLIGULAZ", // Buffalo Crisps
+    "T6UKEURJYHUC5LNC6ND573YW", // Gilda Crisps
+    "QUZG553ORQ6RX7OG4HRBJPKS", // Tonnato & Padron Peppers
+    "I7KG5J2L2RXQ6SC6EKCTCAU5", // Wild Mushrooms
+  ],
+  plates: [
+    "AWCKK6HINJMMAOWG5PHZZEIJ", // Apple, Cheddar & Honey Mustard
+    "77MGNG2TCLUK2SJBOKM2276K", // Irish Tapenade & Dips Mezze
+    "DZB3V5Y2Q3T74SLUORQ57AKN", // Burrata, Cranberry, Squash
+    "2B6JGQRASMNX5EDSNLYMKJST", // Burrata and Bresaola
+    "3VCYEGVOLNBGTBTRADHYIHQ4", // Mixed Meat & Cheese Board
+  ],
 };
 
 const WINE_ORDER: Record<string, string[]> = {
@@ -63,10 +81,17 @@ const DISPLAY_NAMES: Record<string, string> = {
   "Sparkling Water - 750ml": "WB Yeats Sparkling Water — 750ml",
   "Still water - 330ml": "WB Yeats Still Water — 330ml",
   "Still water - 750ml": "WB Yeats Still Water — 750ml",
-  "Keogh’s Crisps - Roe": "Keogh’s Sea Salt Crisps — Roe, Crème Fraiche & Dill",
-  "Keogh’s Crisps - Gilda": "Keogh’s Sea Salt Crisps — “The Gilda”",
-  "Watermelon Feta": "Watermelon, Cucumber, Feta, Fennel, Chives",
-  "Marinated Courgette": "Marinated Courgette, Ricotta, Hazelnut, Tarragon",
+};
+
+// Food display titles follow the current printed menu, independently of till names.
+const FOOD_DISPLAY_NAMES: Record<string, string> = {
+  "3M3ETEMXT7R5P7W5JLIGULAZ": "Keogh’s Sea Salt Crisps — Buffalo",
+  "T6UKEURJYHUC5LNC6ND573YW": "Keogh’s Sea Salt Crisps — “The Gilda”",
+  "QUZG553ORQ6RX7OG4HRBJPKS": "Tonnato, Roasted Padrón Peppers",
+  "I7KG5J2L2RXQ6SC6EKCTCAU5": "Wild Mushrooms, Ricotta, Hazelnut, Tarragon",
+  "AWCKK6HINJMMAOWG5PHZZEIJ": "Apple, Irish Cheddar, Honey Mustard",
+  "DZB3V5Y2Q3T74SLUORQ57AKN": "Irish Burrata, Cranberry Butternut Squash",
+  "2B6JGQRASMNX5EDSNLYMKJST": "Irish Burrata & Bresaola",
 };
 
 function getAttr(raw: Json, name: string): Json | null {
@@ -157,7 +182,7 @@ Deno.serve(async (req: Request) => {
       items.push({
         id: row.id,
         name: row.name,
-        display_name: DISPLAY_NAMES[row.name] ?? data.buyer_facing_name ?? row.name,
+        display_name: FOOD_DISPLAY_NAMES[row.id] ?? DISPLAY_NAMES[row.name] ?? data.buyer_facing_name ?? row.name,
         category: categories.get(row.category_id) ?? "",
         description: data.description_plaintext ?? data.description ?? "",
         country: stringAttr(raw, "Country"),
@@ -171,6 +196,8 @@ Deno.serve(async (req: Request) => {
 
     const byName = new Map(items.map((x:any) => [x.name,x]));
     const ordered = (key:string) => (ORDER[key] ?? []).map((name) => byName.get(name)).filter(Boolean);
+    const byId = new Map(items.map((x:any) => [x.id,x]));
+    const orderedFood = (key:string) => (FOOD_ORDER[key] ?? []).map((id) => byId.get(id)).filter(Boolean);
     const wines = items.filter((x:any) => x.style && x.style !== "Sweet / Fortified");
 
     const wineGlass = wines
@@ -220,8 +247,8 @@ Deno.serve(async (req: Request) => {
         beer: ordered("beer"),
         digestif: ordered("digestif"),
         soft: ordered("soft"),
-        snacks: ordered("snacks"),
-        plates: ordered("plates"),
+        snacks: orderedFood("snacks"),
+        plates: orderedFood("plates"),
       }
     }, {
       headers: {
