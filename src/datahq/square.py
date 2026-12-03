@@ -128,6 +128,35 @@ def sync_catalog(token: str) -> tuple[int, int]:
     return read, written
 
 
+def sync_vendors(token: str) -> tuple[int, int]:
+    """Sync native Square vendor identity only; do not copy contact or account details."""
+    cursor = None
+    read = written = 0
+    synced_at = iso_utc(now_utc())
+    while True:
+        body: dict[str, Any] = {"filter": {"status": ["ACTIVE", "INACTIVE"]}}
+        if cursor:
+            body["cursor"] = cursor
+        data = request_json("POST", "/v2/vendors/search", token, body=body)
+        if data.get("errors"):
+            raise RuntimeError("Square vendor search returned errors")
+        vendors = data.get("vendors") or []
+        read += len(vendors)
+        rows = [{
+            "id": vendor["id"],
+            "name": vendor["name"],
+            "status": vendor["status"],
+            "version": vendor.get("version"),
+            "updated_at": vendor.get("updated_at"),
+            "synced_at": synced_at,
+        } for vendor in vendors if vendor.get("id") and vendor.get("name") and vendor.get("status") in ("ACTIVE", "INACTIVE")]
+        written += upsert("square_vendors", rows)
+        cursor = data.get("cursor")
+        if not cursor:
+            set_sync_state("square_vendors")
+            return read, written
+
+
 def sync_orders(token: str, location_id: str) -> tuple[int, int]:
     state = get_sync_state("square_orders") or {}
     last = state.get("last_synced_at")
@@ -457,6 +486,8 @@ def sync_square() -> None:
         r, w = sync_team_members(token, location_id)
         read += r; written += w
         r, w = sync_catalog(token)
+        read += r; written += w
+        r, w = sync_vendors(token)
         read += r; written += w
         for fn in (sync_orders, sync_payments, sync_timecards, sync_scheduled_shifts):
             r, w = fn(token, location_id)
