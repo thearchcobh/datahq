@@ -69,7 +69,7 @@ jobs:
           vendors=[]
           cursor=None
           while True:
-              body={}
+              body={'filter':{'status':['ACTIVE']}}
               if cursor: body['cursor']=cursor
               page=api('vendors/search',body)
               vendors.extend(page.get('vendors',[]))
