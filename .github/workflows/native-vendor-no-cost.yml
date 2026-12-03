@@ -1,0 +1,171 @@
+name: Native vendor migration (no cost recorded)
+on:
+  push:
+    branches: [square-native-vendor-pilot]
+    paths: ['.github/workflows/native-vendor-no-cost.yml']
+permissions:
+  contents: read
+jobs:
+  migrate:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      SQUARE_ACCESS_TOKEN: ${{ secrets.SQUARE_ACCESS_TOKEN }}
+      SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+      SUPABASE_URL: https://tqrgwcixxifzdzsphdxj.supabase.co
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Migrate and verify known vendor associations
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import copy, collections, hashlib, json, os, urllib.request, urllib.parse, urllib.error, uuid, sys
+          token = os.environ.get('SQUARE_ACCESS_TOKEN')
+          def stop(msg):
+              print(msg, flush=True)
+              sys.exit(1)
+          if not token: stop('BLOCKED: Square credential unavailable')
+          def api(path, body=None):
+              req=urllib.request.Request('https://connect.squareup.com/v2/'+path,data=None if body is None else json.dumps(body).encode(),headers={'Authorization':'Bearer '+token,'Square-Version':'2026-07-15','Content-Type':'application/json'})
+              try:
+                  with urllib.request.urlopen(req,timeout=40) as response:
+                      result=json.load(response)
+              except urllib.error.HTTPError as e:
+                  try: codes=[x.get('code','UNKNOWN') for x in json.load(e).get('errors',[])]
+                  except Exception: codes=[]
+                  stop('BLOCKED: Square HTTP '+str(e.code)+' '+','.join(codes))
+              if result.get('errors'): stop('BLOCKED: Square returned errors')
+              return result
+          def attr(i,key):
+              return i.get('custom_attribute_values',{}).get(key,{}).get('string_value','').strip()
+          def norm(s):
+              return ' '.join(s.casefold().split())
+          def vendor_key(s):
+              return norm(s).removesuffix(' wines')
+          def entries(v):
+              return v.get('item_variation_data',{}).get('vendor_information',[])
+          def payload(obj):
+              out=copy.deepcopy(obj)
+              for key in ('created_at','updated_at'):
+                  out.pop(key,None)
+              for key in ('item_variation_vendor_infos','item_variation_vendor_info_ids'):
+                  out['item_variation_data'].pop(key,None)
+              return out
+          def same_other_fields(before,after):
+              b=before.get('item_variation_data',{})
+              a=after.get('item_variation_data',{})
+              return all(a.get(k)==val for k,val in b.items() if k not in ('vendor_information','item_variation_vendor_infos','item_variation_vendor_info_ids')) and before.get('custom_attribute_values',{})==after.get('custom_attribute_values',{})
+          items=[]
+          cursor=None
+          while True:
+              query={'types':'ITEM'}
+              if cursor: query['cursor']=cursor
+              page=api('catalog/list?'+urllib.parse.urlencode(query))
+              items.extend(page.get('objects',[]))
+              cursor=page.get('cursor')
+              if not cursor: break
+          vendors=[]
+          cursor=None
+          while True:
+              body={'filter':{'status':['ACTIVE']}}
+              if cursor: body['cursor']=cursor
+              page=api('vendors/search',body)
+              vendors.extend(page.get('vendors',[]))
+              cursor=page.get('cursor')
+              if not cursor: break
+          active=[v for v in vendors if v.get('status')=='ACTIVE' and v.get('id')]
+          by_key=collections.defaultdict(list)
+          for v in active: by_key[vendor_key(v.get('name',''))].append(v['id'])
+          known_ids=collections.defaultdict(set)
+          for i in items:
+              s=attr(i,'supplier_vendor')
+              if not s: continue
+              for v in i.get('item_data',{}).get('variations',[]):
+                  for e in entries(v):
+                      if e.get('vendor_id'): known_ids[norm(s)].add(e['vendor_id'])
+          # One separately named takeaway counterpart was confirmed against
+          # its dine-in item and historical supplier evidence. No guessed costs.
+          counterpart_source='241d25e6be44a4adf49a69ec55c215c0836009a25b3a17ef3be4bf250d7cf15b'
+          counterpart_target='df57804959e2f81abdd37e6ca527b81936a35742ec577a8c2ec45b7318e81ee2'
+          def name_hash(i):
+              return hashlib.sha256(norm(i.get('item_data',{}).get('name','')).encode()).hexdigest()
+          src=[i for i in items if name_hash(i)==counterpart_source and not i.get('is_deleted') and not i.get('item_data',{}).get('is_archived')]
+          if len(src)!=1 or not attr(src[0],'supplier_vendor') or not attr(src[0],'supplier_vendor_sku'):
+              stop('BLOCKED: known counterpart no longer uniquely confirmed')
+          skip=collections.Counter()
+          plan=[]
+          for i in items:
+              if i.get('is_deleted') or i.get('item_data',{}).get('is_archived'): continue
+              supplier=attr(i,'supplier_vendor')
+              code=attr(i,'supplier_vendor_sku')
+              if name_hash(i)==counterpart_target and not supplier and not code:
+                  supplier=attr(src[0],'supplier_vendor')
+                  code=attr(src[0],'supplier_vendor_sku')
+              if not supplier: continue
+              matches=by_key.get(vendor_key(supplier),[])
+              known=known_ids.get(norm(supplier),set())
+              if len(matches)!=1 or (known and known!={matches[0]}):
+                  skip['unmatched_or_conflicting_vendor']+=1
+                  continue
+              vid=matches[0]
+              for listed in i.get('item_data',{}).get('variations',[]):
+                  d=listed.get('item_variation_data',{})
+                  if listed.get('is_deleted') or not d.get('stockable') or d.get('stockable_conversion') or 'glass' in d.get('name','').casefold():
+                      skip['not_stockable_or_conversion']+=1
+                      continue
+                  current=entries(listed)
+                  if current or d.get('default_unit_cost') is not None:
+                      continue
+                  original=api('catalog/object/'+listed['id']).get('object',{})
+                  if original.get('id')!=listed['id'] or original.get('type')!='ITEM_VARIATION' or original.get('is_deleted') or original.get('version')!=listed.get('version') or original.get('item_variation_data',{}).get('item_id')!=i['id'] or entries(original) or original.get('item_variation_data',{}).get('default_unit_cost') is not None:
+                      stop('BLOCKED: costless target preflight changed')
+                  intended=payload(original)
+                  new={'vendor_id':vid}
+                  if code: new['vendor_code']=code
+                  intended['item_variation_data']['vendor_information']=[new]
+                  plan.append((original,intended))
+          if len({p[0]['id'] for p in plan})!=len(plan): stop('BLOCKED: duplicate target')
+          if len(plan)!=13: stop('BLOCKED: expected thirteen confirmed costless targets, got '+str(len(plan)))
+          plan.sort(key=lambda p: (not bool(p[1]['item_variation_data']['vendor_information'][0].get('vendor_code')),p[0]['id']))
+          print('Preflight: confirmed costless targets:',len(plan),flush=True)
+          # A single write tests if a vendor entry can be stored without a cost.
+          # Re-read it before making any additional changes.
+          verified=0
+          for original,intended in plan:
+              api('catalog/object',{'idempotency_key':str(uuid.uuid4()),'object':intended})
+              actual=api('catalog/object/'+original['id']).get('object',{})
+              if entries(actual)!=entries(intended) or not same_other_fields(original,actual) or actual.get('item_variation_data',{}).get('default_unit_cost') is not None:
+                  # Revert only our association if other fields have not changed.
+                  if same_other_fields(original,actual):
+                      rollback=payload(actual)
+                      rollback['item_variation_data']['vendor_information']=[]
+                      rollback['item_variation_data'].pop('default_unit_cost',None)
+                      api('catalog/object',{'idempotency_key':str(uuid.uuid4()),'object':rollback})
+                      restored=api('catalog/object/'+original['id']).get('object',{})
+                      if entries(restored) or restored.get('item_variation_data',{}).get('default_unit_cost') is not None or not same_other_fields(original,restored):
+                          stop('VERIFY FAILED: costless rollback requires review')
+                      stop('BLOCKED: Square added a cost or changed vendor data; test reverted')
+                  stop('VERIFY FAILED: unexpected change; halt before further writes')
+              verified+=1
+              print('Verified count:',verified,flush=True)
+          print('PASS: all costless assignments verified, no new costs created:',verified,flush=True)
+          PY
+      - name: Refresh DataHQ catalogue
+        shell: bash
+        run: |
+          pip install -q -r requirements.txt
+          python3 - <<'PY'
+          import os, sys
+          from datahq.square import sync_catalog, sync_vendors
+          try:
+              sync_catalog(os.environ['SQUARE_ACCESS_TOKEN'])
+              sync_vendors(os.environ['SQUARE_ACCESS_TOKEN'])
+          except Exception:
+              print('BLOCKED: DataHQ catalogue refresh failed; Square results remain verified')
+              sys.exit(1)
+          print('PASS: DataHQ catalogue refreshed')
+          PY
